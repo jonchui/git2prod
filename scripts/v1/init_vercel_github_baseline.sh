@@ -191,6 +191,15 @@ if [[ ! -d ".git" ]]; then
   exit 1
 fi
 
+MANIFEST_FILE=".git2prod.json"
+if [[ -f "$MANIFEST_FILE" ]]; then
+  EXISTING_VERSION="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$MANIFEST_FILE" 2>/dev/null | sed 's/.*"\([^"]*\)".*/\1/' || echo "unknown")"
+  info "Existing git2prod manifest: version=$EXISTING_VERSION"
+  if ! confirm "Continue (will update manifest)?"; then
+    exit 0
+  fi
+fi
+
 info "Preflight: ensuring clean, up-to-date repository state..."
 ensure_clean_repo
 ensure_branch_synced
@@ -272,9 +281,34 @@ fi
 bash "$SCRIPT_DIR/bootstrap_vercel_git_baseline.sh" "${BOOT_ARGS[@]}"
 ok "Baseline workflow setup complete."
 
+APPLIED=("quality-gate-workflow")
+[[ "$APPLY_BP" == "true" ]] && APPLIED+=("branch-protection")
+[[ "$ADD_README" == "true" ]] && APPLIED+=("readme-section")
+[[ "$LINK_VERCEL" == "true" ]] && APPLIED+=("vercel-link")
+
+CONFIG_JSON="\"app_dir\": \"$(echo "$APP_DIR" | sed 's/\\/\\\\/g; s/"/\\"/g')\", \"check_name\": \"$(echo "$CHECK_NAME" | sed 's/\\/\\\\/g; s/"/\\"/g')\""
+[[ -n "$VERCEL_PROJECT_NAME" ]] && CONFIG_JSON="$CONFIG_JSON, \"vercel_project\": \"$(echo "$VERCEL_PROJECT_NAME" | sed 's/\\/\\\\/g; s/"/\\"/g')\""
+
+# Build applied array as JSON
+APPLIED_JSON="["
+for i in "${!APPLIED[@]}"; do
+  [[ $i -gt 0 ]] && APPLIED_JSON+=", "
+  APPLIED_JSON+="\"${APPLIED[$i]}\""
+done
+APPLIED_JSON+="]"
+
+cat > "$MANIFEST_FILE" << MANIFEST
+{
+  "version": "v1",
+  "applied": $APPLIED_JSON,
+  "config": { $CONFIG_JSON }
+}
+MANIFEST
+ok "Wrote $MANIFEST_FILE"
+
 if [[ "$ADD_README" == "true" ]]; then
   if [[ -f "README.md" ]]; then
-    if ! rg -q "## Deployment \(Vercel \+ GitHub Baseline\)" "README.md"; then
+    if ! grep -q "## Deployment (Vercel + GitHub Baseline)" "README.md"; then
       cat <<'EOF' >> "README.md"
 
 ## Deployment (Vercel + GitHub Baseline)
@@ -304,7 +338,7 @@ fi
 if [[ "$COMMIT_CHANGES" == "true" ]]; then
   if confirm "Create one commit with generated baseline changes?"; then
     info "Creating commit..."
-    git add .github/workflows/quality-gate.yml README.md 2>/dev/null || true
+    git add .github/workflows/quality-gate.yml README.md "$MANIFEST_FILE" 2>/dev/null || true
     git commit -m "$(cat <<'EOF'
 bootstrap vercel + github deployment baseline
 
