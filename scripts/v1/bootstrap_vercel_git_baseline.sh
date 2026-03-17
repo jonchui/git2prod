@@ -188,12 +188,14 @@ if [[ "$APPLY_BRANCH_PROTECTION" == "true" ]]; then
   UNIQUE_CHECKS=()
   for check in "${REQUIRED_CHECKS[@]}"; do
     seen="false"
-    for existing in "${UNIQUE_CHECKS[@]}"; do
-      if [[ "$existing" == "$check" ]]; then
-        seen="true"
-        break
-      fi
-    done
+    if [[ ${#UNIQUE_CHECKS[@]} -gt 0 ]]; then
+      for existing in "${UNIQUE_CHECKS[@]}"; do
+        if [[ "$existing" == "$check" ]]; then
+          seen="true"
+          break
+        fi
+      done
+    fi
     if [[ "$seen" == "false" ]]; then
       UNIQUE_CHECKS+=("$check")
     fi
@@ -207,7 +209,7 @@ if [[ "$APPLY_BRANCH_PROTECTION" == "true" ]]; then
     CONTEXTS_JSON+="\"$check\""
   done
 
-  gh api \
+  if gh api \
     --method PUT \
     -H "Accept: application/vnd.github+json" \
     "repos/$REPO_SLUG/branches/main/protection" \
@@ -229,8 +231,11 @@ if [[ "$APPLY_BRANCH_PROTECTION" == "true" ]]; then
   "allow_fork_syncing": true
 }
 EOF
-
-  echo "Branch protection updated. Required checks: ${UNIQUE_CHECKS[*]}"
+  then
+    echo "Branch protection updated. Required checks: ${UNIQUE_CHECKS[*]}"
+  else
+    echo "Warning: Could not apply branch protection (e.g. private repo on free plan). Configure manually in GitHub Settings > Branches."
+  fi
 fi
 
 cat <<EOF
